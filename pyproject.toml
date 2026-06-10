@@ -21,7 +21,12 @@ dependencies = [
     "torchao==0.15.0",
     "silentcipher @ git+https://github.com/SesameAILabs/silentcipher@d46d7d0893a583d8968ab3a6626e2289faec9152",
     "soundfile>=0.13.1",
+    "mlx>=0.26; sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
 [tool.setuptools]
-py-modules = ["generator", "models", "moshi_compat", "run_misotts", "watermarking"]
+py-modules = ["generator", "models", "moshi_compat", "run_misotts", "run_misotts_mlx", "watermarking"]
+packages = ["miso_mlx"]
