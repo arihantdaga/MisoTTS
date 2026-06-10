@@ -37,6 +37,7 @@ def convert_checkpoint(
     audio_num_codebooks: int,
     bits: int | None = 8,
     group_size: int = 64,
+    dtype: str | None = None,
 ) -> str:
     config = ModelArgs(
         backbone_flavor=backbone_flavor,
@@ -45,8 +46,14 @@ def convert_checkpoint(
         audio_vocab_size=audio_vocab_size,
         audio_num_codebooks=audio_num_codebooks,
     )
+    weights = convert_weights(mx.load(checkpoint_path))
+    if dtype is not None:
+        # The published checkpoint stores fp32; the torch loader casts to
+        # bf16 at load time (generator._load_model), so match it here.
+        target = getattr(mx, dtype)
+        weights = {k: v.astype(target) for k, v in weights.items()}
     model = Model(config)
-    model.load_weights(list(convert_weights(mx.load(checkpoint_path)).items()))
+    model.load_weights(list(weights.items()))
 
     quantization = None
     if bits is not None:
@@ -76,6 +83,9 @@ def main():
                         help="quantization bits; pass --no-quantize for bf16")
     parser.add_argument("--no-quantize", action="store_true")
     parser.add_argument("--group-size", type=int, default=64)
+    parser.add_argument("--dtype", default="bfloat16",
+                        help="cast weights before quantization/saving "
+                             "(the published checkpoint stores fp32)")
     parser.add_argument("--out", default=None)
     args = parser.parse_args()
 
@@ -89,7 +99,7 @@ def main():
     tag = "bf16" if bits is None else f"q{bits}"
     out_dir = args.out or f"miso-tts-8b-mlx-{tag}"
     convert_checkpoint(checkpoint, out_dir, bits=bits,
-                       group_size=args.group_size,
+                       group_size=args.group_size, dtype=args.dtype,
                        **asdict(MISO_TTS_8B_CONFIG))
     print(f"Converted -> {out_dir}")
 
