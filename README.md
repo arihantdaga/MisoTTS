@@ -256,6 +256,41 @@ Expect generation to be much slower than on a data-center GPU: this inference
 path issues 32 small sequential decoder passes per 80 ms audio frame, which is
 dominated by kernel-dispatch overhead on MPS.
 
+### MLX (recommended on Apple Silicon)
+
+The `miso_mlx` package runs the backbone and audio decoder natively on
+Apple Silicon via [MLX](https://github.com/ml-explore/mlx), which is several
+times faster than the PyTorch MPS path. The Mimi codec and the watermarker
+still run through PyTorch. One-time conversion (downloads the checkpoint if
+needed; the published checkpoint is fp32 and is cast to bf16 before
+quantization):
+
+```bash
+uv run python -m miso_mlx.convert --bits 8        # ~8.2 GB, near-lossless
+uv run python -m miso_mlx.convert --bits 4        # ~4.5 GB, fastest
+uv run python -m miso_mlx.convert --no-quantize   # ~16 GB bf16
+```
+
+Then:
+
+```bash
+MISO_TTS_MLX_MODEL=miso-tts-8b-mlx-q8 uv run python run_misotts_mlx.py
+```
+
+Measured on an M4 Max 64 GB (steady-state, per 80 ms audio frame; the
+real-time factor is generation time over audio duration, lower is better):
+
+| Pipeline          | Load time | ms / frame | RTF       |
+| ----------------- | --------- | ---------- | --------- |
+| PyTorch MPS bf16  | ~85 s     | ~936       | 11.7x     |
+| MLX bf16          | 6.9 s     | 180        | 2.25x     |
+| MLX 8-bit         | 4.7 s     | 83         | **1.04x** |
+| MLX 4-bit         | 2.7 s     | 62         | **0.78x** |
+
+8-bit is effectively realtime and tracks the bf16 logits closely; 4-bit is
+faster than realtime but audibly changes the output on some prompts — listen
+before choosing it.
+
 ---
 
 ## Safety
