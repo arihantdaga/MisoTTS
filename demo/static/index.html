@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TTS Demo</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: -apple-system, system-ui, sans-serif; max-width: 720px;
+         margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  h1 { font-size: 1.4rem; } h1 small { font-weight: normal; opacity: .6; font-size: .9rem; }
+  label { display: block; margin: .9rem 0 .25rem; font-weight: 600; font-size: .9rem; }
+  select, textarea { width: 100%; padding: .5rem; font-size: 1rem; box-sizing: border-box;
+                     border-radius: 8px; border: 1px solid #8884; background: transparent; }
+  textarea { min-height: 90px; resize: vertical; }
+  .hint { font-size: .8rem; opacity: .65; margin-top: .25rem; }
+  button { margin-top: 1rem; padding: .6rem 1.6rem; font-size: 1rem; border-radius: 8px;
+           border: none; background: #4665e8; color: white; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: wait; }
+  #status { margin-left: .8rem; font-size: .9rem; opacity: .75; }
+  .error { color: #d33; }
+  #history { margin-top: 1.5rem; padding: 0; list-style: none; }
+  #history li { display: flex; align-items: center; gap: .7rem; padding: .5rem 0;
+                border-top: 1px solid #8883; }
+  #history .meta { flex: 1; min-width: 0; font-size: .85rem; }
+  #history .meta .text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #history .meta .sub { opacity: .6; }
+  audio { height: 36px; }
+</style>
+</head>
+<body>
+<h1>TTS Demo <small id="provider"></small></h1>
+
+<label for="model">Model</label>
+<select id="model"></select>
+<div class="hint" id="model-hint"></div>
+
+<label for="voice">Voice</label>
+<select id="voice"></select>
+<div class="hint">Add files <code>demo/voices/&lt;name&gt;.wav</code> +
+<code>&lt;name&gt;.txt</code> (its transcript) to clone a voice.</div>
+
+<label for="text">Text</label>
+<textarea id="text" maxlength="600">Hello! This is Miso T T S running natively on Apple Silicon.</textarea>
+
+<button id="go">Generate</button><span id="status"></span>
+
+<ul id="history"></ul>
+
+<script>
+const $ = id => document.getElementById(id);
+
+async function loadProvider() {
+  const p = await (await fetch('/api/provider')).json();
+  $('provider').textContent = 'provider: ' + p.name;
+}
+
+async function loadModels() {
+  const models = await (await fetch('/api/models')).json();
+  $('model').innerHTML = '';
+  if (!models.length) {
+    $('model-hint').textContent =
+      'No converted models found. Run: uv run python -m miso_mlx.convert --bits 8';
+    return;
+  }
+  for (const m of models) {
+    const o = document.createElement('option');
+    o.value = m.id; o.textContent = m.name + (m.description ? ' — ' + m.description : '');
+    $('model').appendChild(o);
+  }
+  await loadVoices();
+}
+
+async function loadVoices() {
+  const voices = await (await fetch('/api/voices?model=' +
+    encodeURIComponent($('model').value))).json();
+  $('voice').innerHTML = '';
+  for (const v of voices) {
+    const o = document.createElement('option');
+    o.value = v.id; o.textContent = v.name + (v.description ? ' — ' + v.description : '');
+    $('voice').appendChild(o);
+  }
+}
+
+async function generate() {
+  const btn = $('go'), status = $('status');
+  btn.disabled = true;
+  status.className = '';
+  status.textContent = 'generating… (first request loads the model)';
+  try {
+    const res = await fetch('/api/tts', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        text: $('text').value, model: $('model').value, voice: $('voice').value,
+      }),
+    });
+    if (!res.ok) throw new Error((await res.json()).detail || res.statusText);
+    const genS = res.headers.get('X-Generation-Seconds');
+    const audS = res.headers.get('X-Audio-Seconds');
+    const url = URL.createObjectURL(await res.blob());
+
+    const li = document.createElement('li');
+    const meta = document.createElement('div'); meta.className = 'meta';
+    const t = document.createElement('div'); t.className = 'text';
+    t.textContent = $('text').value;
+    const sub = document.createElement('div'); sub.className = 'sub';
+    sub.textContent = `${$('voice').value} · ${audS}s audio in ${genS}s`;
+    meta.append(t, sub);
+    const audio = document.createElement('audio');
+    audio.controls = true; audio.src = url;
+    li.append(meta, audio);
+    $('history').prepend(li);
+    audio.play();
+    status.textContent = `done: ${audS}s audio in ${genS}s`;
+  } catch (e) {
+    status.className = 'error';
+    status.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$('model').addEventListener('change', loadVoices);
+$('go').addEventListener('click', generate);
+loadProvider(); loadModels();
+</script>
+</body>
+</html>

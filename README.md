@@ -291,6 +291,26 @@ real-time factor is generation time over audio duration, lower is better):
 faster than realtime but audibly changes the output on some prompts — listen
 before choosing it.
 
+### Demo web app
+
+A small provider-agnostic web UI for trying the model lives in `demo/`:
+
+```bash
+uv sync --extra demo
+MISO_TTS_TOKENIZER=unsloth/Llama-3.2-1B uv run uvicorn demo.app:app --port 7860
+```
+
+Open <http://localhost:7860>, pick a converted model and a voice, type text,
+and listen. Voices are the model's native speaker ids plus cloned voices: drop
+a `<name>.wav` and `<name>.txt` (its transcript) into `demo/voices/` and it
+appears in the voice list as a CSM context prompt.
+
+The backend only talks to the `TTSProvider` interface in
+`demo/providers/base.py` (`list_models` / `list_voices` / `synthesize`), so a
+different engine — Sesame CSM, a hosted API — is a drop-in: implement the
+interface, register it in `demo/providers/__init__.py`, and select it with
+`TTS_PROVIDER=<name>`.
+
 ---
 
 ## Safety
