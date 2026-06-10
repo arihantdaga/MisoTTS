@@ -2,9 +2,12 @@ import os
 
 os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "60")
 os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")
+# Fall back to CPU for the few ops the MPS backend does not implement yet.
+# Must be set before torch initializes the MPS backend.
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
+import soundfile
 import torch
-import torchaudio  # type: ignore
 from generator import DEFAULT_MISO_TTS_REPO_ID, Segment, load_miso_8b
 
 # Disable Triton compilation
@@ -12,9 +15,12 @@ os.environ["NO_TORCH_COMPILE"] = "1"
 
 
 def main():
-    # Select the best available device, skipping MPS due to float64 limitations.
+    # Select the best available device. On Apple Silicon the model runs on MPS;
+    # the SilentCipher watermarker stays on CPU (see generator.Generator).
     if torch.cuda.is_available():
         device = "cuda"
+    elif torch.backends.mps.is_available():
+        device = "mps"
     else:
         device = "cpu"
     print(f"Using device: {device}")
@@ -62,9 +68,11 @@ def main():
         )
 
     all_audio = torch.cat([seg.audio for seg in generated_segments], dim=0)
-    torchaudio.save(
+    # torchaudio >= 2.9 delegates save/load to the optional torchcodec+FFmpeg
+    # stack; soundfile bundles libsndfile and needs no system dependencies.
+    soundfile.write(
         "full_conversation.wav",
-        all_audio.unsqueeze(0).cpu(),
+        all_audio.cpu().numpy(),
         generator.sample_rate,
     )
     print("Successfully generated full_conversation.wav")

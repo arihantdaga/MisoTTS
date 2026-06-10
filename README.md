@@ -117,8 +117,8 @@ the conversation history.
 ### Python
 
 ```python
+import soundfile
 import torch
-import torchaudio
 
 from generator import load_miso_8b
 
@@ -136,7 +136,7 @@ audio = generator.generate(
     max_audio_length_ms=10_000,
 )
 
-torchaudio.save("miso.wav", audio.unsqueeze(0).cpu(), generator.sample_rate)
+soundfile.write("miso.wav", audio.cpu().numpy(), generator.sample_rate)
 ```
 
 ### Prompted generation
@@ -146,15 +146,20 @@ This is optional; the quickstart example above runs without
 prompt audio.
 
 ```python
+import soundfile
+import torch
 import torchaudio
 
 from generator import Segment, load_miso_8b
 
 generator = load_miso_8b(device="cuda")
 
-prompt_audio, sample_rate = torchaudio.load("prompt.wav")
+prompt_data, sample_rate = soundfile.read("prompt.wav", dtype="float32")
+prompt_audio = torch.from_numpy(prompt_data)
+if prompt_audio.ndim > 1:
+    prompt_audio = prompt_audio.mean(dim=1)
 prompt_audio = torchaudio.functional.resample(
-    prompt_audio.squeeze(0),
+    prompt_audio,
     orig_freq=sample_rate,
     new_freq=generator.sample_rate,
 )
@@ -194,6 +199,14 @@ The first run also downloads the SilentCipher watermarking model from
 `sony/silentcipher`. If that separate download times out, rerun the command; the
 Hugging Face cache resumes from files that already completed.
 
+The text tokenizer defaults to `meta-llama/Llama-3.2-1B`, which is a gated
+repository. If your access request is still pending, point the loader at an
+ungated mirror of the same tokenizer:
+
+```bash
+MISO_TTS_TOKENIZER=unsloth/Llama-3.2-1B uv run python run_misotts.py
+```
+
 ---
 
 ## System Requirements
@@ -225,6 +238,58 @@ Hugging Face cache. Make sure you have the free space before starting.
 GPU inference defaults to `torch.bfloat16`. A 24 GB card comfortably fits the
 bf16 weights; smaller consumer GPUs (4–16 GB) are not sufficient for the full
 model.
+
+### Apple Silicon (MPS)
+
+`run_misotts.py` automatically selects the MPS backend on Apple Silicon Macs.
+The model, the Mimi codec, and sampling all run natively on the GPU in
+`bfloat16`; only the SilentCipher watermarker runs on CPU (its kernels are not
+yet implemented in the MPS backend). Requirements:
+
+- macOS 14+ (for `bfloat16` MPS support) and a Mac with at least **32 GB** of
+  unified memory — the bf16 weights alone are ~16 GB.
+- `PYTORCH_ENABLE_MPS_FALLBACK=1` is set automatically by `run_misotts.py` as a
+  safety net; export it yourself if you call `load_miso_8b(device="mps")` from
+  your own script.
+
+Expect generation to be much slower than on a data-center GPU: this inference
+path issues 32 small sequential decoder passes per 80 ms audio frame, which is
+dominated by kernel-dispatch overhead on MPS.
+
+### MLX (recommended on Apple Silicon)
+
+The `miso_mlx` package runs the backbone and audio decoder natively on
+Apple Silicon via [MLX](https://github.com/ml-explore/mlx), which is several
+times faster than the PyTorch MPS path. The Mimi codec and the watermarker
+still run through PyTorch. One-time conversion (downloads the checkpoint if
+needed; the published checkpoint is fp32 and is cast to bf16 before
+quantization):
+
+```bash
+uv run python -m miso_mlx.convert --bits 8        # ~8.2 GB, near-lossless
+uv run python -m miso_mlx.convert --bits 4        # ~4.5 GB, fastest
+uv run python -m miso_mlx.convert --no-quantize   # ~16 GB bf16
+```
+
+Then:
+
+```bash
+MISO_TTS_MLX_MODEL=miso-tts-8b-mlx-q8 uv run python run_misotts_mlx.py
+```
+
+Measured on an M4 Max 64 GB (steady-state, per 80 ms audio frame; the
+real-time factor is generation time over audio duration, lower is better):
+
+| Pipeline          | Load time | ms / frame | RTF       |
+| ----------------- | --------- | ---------- | --------- |
+| PyTorch MPS bf16  | ~85 s     | ~936       | 11.7x     |
+| MLX bf16          | 6.9 s     | 180        | 2.25x     |
+| MLX 8-bit         | 4.7 s     | 83         | **1.04x** |
+| MLX 4-bit         | 2.7 s     | 62         | **0.78x** |
+
+8-bit is effectively realtime and tracks the bf16 logits closely; 4-bit is
+faster than realtime but audibly changes the output on some prompts — listen
+before choosing it.
 
 ---
 

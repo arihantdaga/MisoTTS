@@ -10,17 +10,23 @@ readme = "README.md"
 requires-python = ">=3.10,<3.13"
 license = { file = "LICENSE" }
 dependencies = [
-    "torch==2.4.0",
-    "torchaudio==2.4.0",
+    "torch==2.9.1",
+    "torchaudio==2.9.1",
     "tokenizers==0.21.0",
     "transformers==4.49.0",
     "huggingface_hub==0.28.1",
-    "moshi==0.2.2",
+    "moshi==0.2.13",
     "bitsandbytes==0.45.5; sys_platform == 'linux'",
-    "torchtune==0.4.0",
-    "torchao==0.9.0",
+    "torchtune==0.6.1",
+    "torchao==0.15.0",
     "silentcipher @ git+https://github.com/SesameAILabs/silentcipher@d46d7d0893a583d8968ab3a6626e2289faec9152",
+    "soundfile>=0.13.1",
+    "mlx>=0.26; sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
 [tool.setuptools]
-py-modules = ["generator", "models", "moshi_compat", "run_misotts", "watermarking"]
+py-modules = ["generator", "models", "moshi_compat", "run_misotts", "run_misotts_mlx", "watermarking"]
+packages = ["miso_mlx"]

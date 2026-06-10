@@ -7,11 +7,16 @@ from moshi.utils import quantize
 
 
 def patch_bitsandbytes_import_for_unquantized_layers() -> None:
-    original_linear = quantize.linear
-    original_multi_linear = quantize.multi_linear
+    original_linear = getattr(quantize, "linear", None)
+    original_multi_linear = getattr(quantize, "multi_linear", None)
+    is_quantized = getattr(quantize, "is_quantized", None)
+    if original_linear is None or original_multi_linear is None or is_quantized is None:
+        # moshi >= 0.2.3 only imports bitsandbytes inside QLinear, which is
+        # never constructed for unquantized checkpoints. Nothing to patch.
+        return
 
     def linear(module: nn.Module, x: torch.Tensor, name: str = "weight") -> torch.Tensor:
-        if quantize.is_quantized(module, name):
+        if is_quantized(module, name):
             return original_linear(module, x, name)
         return nn.functional.linear(x, getattr(module, name))
 
@@ -23,7 +28,7 @@ def patch_bitsandbytes_import_for_unquantized_layers() -> None:
         offset: int,
         name: str = "weight",
     ) -> torch.Tensor:
-        if quantize.is_quantized(module, name):
+        if is_quantized(module, name):
             return original_multi_linear(num_steps, schedule, module, x, offset, name)
 
         weight = getattr(module, name)
@@ -38,5 +43,5 @@ def patch_bitsandbytes_import_for_unquantized_layers() -> None:
             outputs.append(nn.functional.linear(x[:, t], weight[linear_index]))
         return torch.stack(outputs, 1)
 
-    quantize.linear = linear
-    quantize.multi_linear = multi_linear
+    setattr(quantize, "linear", linear)
+    setattr(quantize, "multi_linear", multi_linear)

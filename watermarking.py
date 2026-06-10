@@ -1,6 +1,7 @@
 import argparse
 
 import silentcipher
+import soundfile
 import torch
 import torchaudio
 
@@ -17,11 +18,11 @@ def cli_check_audio() -> None:
     check_audio_from_file(args.audio_path)
 
 
-def load_watermarker(device: str = "cuda") -> silentcipher.server.Model:
+def load_watermarker(device: str | torch.device = "cuda") -> silentcipher.server.Model:
     try:
         model = silentcipher.get_model(
             model_type="44.1k",
-            device=device,
+            device=str(device),
         )
     except Exception as exc:
         raise RuntimeError(
@@ -78,8 +79,12 @@ def check_audio_from_file(audio_path: str) -> None:
 
 
 def load_audio(audio_path: str) -> tuple[torch.Tensor, int]:
-    audio_array, sample_rate = torchaudio.load(audio_path)
-    audio_array = audio_array.mean(dim=0)
+    # torchaudio >= 2.9 delegates load to the optional torchcodec+FFmpeg stack;
+    # soundfile bundles libsndfile and needs no system dependencies.
+    data, sample_rate = soundfile.read(audio_path, dtype="float32")
+    audio_array = torch.from_numpy(data)
+    if audio_array.ndim > 1:
+        audio_array = audio_array.mean(dim=1)
     return audio_array, int(sample_rate)
 
 
