@@ -30,8 +30,11 @@ class Segment:
 def load_llama3_tokenizer():
     """
     https://github.com/huggingface/transformers/issues/22794#issuecomment-2092623992
+
+    The default repo is gated. Set MISO_TTS_TOKENIZER to an ungated mirror of the
+    Llama 3.2 tokenizer (e.g. "unsloth/Llama-3.2-1B") if you do not have access.
     """
-    tokenizer_name = "meta-llama/Llama-3.2-1B"
+    tokenizer_name = os.environ.get("MISO_TTS_TOKENIZER", "meta-llama/Llama-3.2-1B")
     tokenizer = AutoTokenizer.from_pretrained(tokenizer_name)
     bos = tokenizer.bos_token
     eos = tokenizer.eos_token
@@ -56,12 +59,20 @@ class Generator:
         self._frame_size = self._model.config.audio_num_codebooks + 1
 
         device = next(model.parameters()).device
+        if device.type == "mps":
+            # safetensors rejects the indexed "mps:0" device string that
+            # parameters report; MPS has a single device, so drop the index.
+            device = torch.device("mps")
         mimi_weight = hf_hub_download(loaders.DEFAULT_REPO, loaders.MIMI_NAME)
         mimi = loaders.get_mimi(mimi_weight, device=device)
         mimi.set_num_codebooks(self._model.config.audio_num_codebooks)
         self._audio_tokenizer = mimi
 
-        self._watermarker = load_watermarker(device=device)
+        # SilentCipher uses ops the MPS backend does not implement
+        # (e.g. aten::unfold_backward), so keep the watermarker on CPU there.
+        # Watermarking is a cheap post-processing step on the final audio.
+        self._watermark_device = torch.device("cpu") if device.type == "mps" else device
+        self._watermarker = load_watermarker(device=self._watermark_device)
 
         self.sample_rate = mimi.sample_rate
         self.device = device
@@ -169,8 +180,10 @@ class Generator:
 
         # This applies an imperceptible watermark to identify audio as AI-generated.
         # If using Miso TTS in another application, use your own private key and keep it secret.
+        audio = audio.to(self._watermark_device)
         audio, wm_sample_rate = watermark(self._watermarker, audio, self.sample_rate, MISO_TTS_WATERMARK)
         audio = torchaudio.functional.resample(audio, orig_freq=wm_sample_rate, new_freq=self.sample_rate)
+        audio = audio.to(self.device)
 
         return audio
 
