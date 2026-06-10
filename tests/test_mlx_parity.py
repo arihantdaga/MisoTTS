@@ -183,6 +183,55 @@ def test_full_frame_logit_parity(tmp_path):
         assert a.argmax() == b.argmax(), f"argmax mismatch at codebook {i}"
 
 
+def test_convert_roundtrip_unquantized(tmp_path):
+    from miso_mlx.convert import convert_checkpoint
+    from miso_mlx.models import load_model
+
+    tm, mm, config = _build_tiny_pair(tmp_path)
+    out_dir = tmp_path / "mlx-tiny"
+    convert_checkpoint(
+        str(tmp_path / "model.safetensors"),
+        backbone_flavor=config.backbone_flavor,
+        decoder_flavor=config.decoder_flavor,
+        text_vocab_size=config.text_vocab_size,
+        audio_vocab_size=config.audio_vocab_size,
+        audio_num_codebooks=config.audio_num_codebooks,
+        out_dir=str(out_dir), bits=None,
+    )
+    loaded = load_model(str(out_dir))
+    tokens, mask = _random_prompt(config)
+    _, frame = _torch_frame_logits(tm, tokens, mask)
+    got = _mlx_frame_logits(loaded, tokens, mask, frame)
+    want = _mlx_frame_logits(mm, tokens, mask, frame)
+    for a, b in zip(got, want):
+        np.testing.assert_allclose(a, b, rtol=0, atol=0)  # identical weights
+
+
+def test_convert_roundtrip_quantized(tmp_path):
+    from miso_mlx.convert import convert_checkpoint
+    from miso_mlx.models import load_model
+
+    tm, mm, config = _build_tiny_pair(tmp_path)
+    out_dir = tmp_path / "mlx-tiny-q8"
+    convert_checkpoint(
+        str(tmp_path / "model.safetensors"),
+        backbone_flavor=config.backbone_flavor,
+        decoder_flavor=config.decoder_flavor,
+        text_vocab_size=config.text_vocab_size,
+        audio_vocab_size=config.audio_vocab_size,
+        audio_num_codebooks=config.audio_num_codebooks,
+        out_dir=str(out_dir), bits=8,
+    )
+    loaded = load_model(str(out_dir))
+    tokens, mask = _random_prompt(config)
+    logits, frame = _torch_frame_logits(tm, tokens, mask)
+    got = _mlx_frame_logits(loaded, tokens, mask, frame)
+    # 8-bit should track fp32 closely: cosine similarity per codebook row.
+    for i, (a, b) in enumerate(zip(got, logits)):
+        cos = float(np.sum(a * b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9))
+        assert cos > 0.99, f"codebook {i}: cosine {cos}"
+
+
 def test_sample_topk_top1_is_argmax():
     from miso_mlx.models import sample_topk
     logits = mx.array(np.random.default_rng(2).normal(size=(1, 67)).astype(np.float32))
