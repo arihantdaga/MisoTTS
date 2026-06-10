@@ -27,6 +27,33 @@ class Segment:
     audio: torch.Tensor
 
 
+def tokenize_text_segment(
+    text_tokenizer, text: str, speaker: int, frame_size: int, device
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    text_tokens = text_tokenizer.encode(f"[{speaker}] {text.lstrip()}")
+    text_frame = torch.zeros(len(text_tokens), frame_size).long()
+    text_frame_mask = torch.zeros(len(text_tokens), frame_size).bool()
+    text_frame[:, -1] = torch.tensor(text_tokens)
+    text_frame_mask[:, -1] = True
+    return text_frame.to(device), text_frame_mask.to(device)
+
+
+def tokenize_audio(
+    audio_tokenizer, audio: torch.Tensor, frame_size: int, device
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    assert audio.ndim == 1, "Audio must be single channel"
+    audio = audio.to(device)
+    audio_tokens = audio_tokenizer.encode(audio.unsqueeze(0).unsqueeze(0))[0]
+    eos_frame = torch.zeros(audio_tokens.size(0), 1).to(device)
+    audio_tokens = torch.cat([audio_tokens, eos_frame], dim=1)
+
+    audio_frame = torch.zeros(audio_tokens.size(1), frame_size).long().to(device)
+    audio_frame_mask = torch.zeros(audio_tokens.size(1), frame_size).bool().to(device)
+    audio_frame[:, :-1] = audio_tokens.transpose(0, 1)
+    audio_frame_mask[:, :-1] = True
+    return audio_frame, audio_frame_mask
+
+
 def load_llama3_tokenizer():
     """
     https://github.com/huggingface/transformers/issues/22794#issuecomment-2092623992
@@ -78,42 +105,14 @@ class Generator:
         self.device = device
 
     def _tokenize_text_segment(self, text: str, speaker: int) -> Tuple[torch.Tensor, torch.Tensor]:
-        frame_tokens = []
-        frame_masks = []
-
-        text_tokens = self._text_tokenizer.encode(f"[{speaker}] {text.lstrip()}")
-        text_frame = torch.zeros(len(text_tokens), self._frame_size).long()
-        text_frame_mask = torch.zeros(len(text_tokens), self._frame_size).bool()
-        text_frame[:, -1] = torch.tensor(text_tokens)
-        text_frame_mask[:, -1] = True
-
-        frame_tokens.append(text_frame.to(self.device))
-        frame_masks.append(text_frame_mask.to(self.device))
-
-        return torch.cat(frame_tokens, dim=0), torch.cat(frame_masks, dim=0)
+        return tokenize_text_segment(
+            self._text_tokenizer, text, speaker, self._frame_size, self.device
+        )
 
     def _tokenize_audio(self, audio: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-        assert audio.ndim == 1, "Audio must be single channel"
-
-        frame_tokens = []
-        frame_masks = []
-
-        # (K, T)
-        audio = audio.to(self.device)
-        audio_tokens = self._audio_tokenizer.encode(audio.unsqueeze(0).unsqueeze(0))[0]
-        # add EOS frame
-        eos_frame = torch.zeros(audio_tokens.size(0), 1).to(self.device)
-        audio_tokens = torch.cat([audio_tokens, eos_frame], dim=1)
-
-        audio_frame = torch.zeros(audio_tokens.size(1), self._frame_size).long().to(self.device)
-        audio_frame_mask = torch.zeros(audio_tokens.size(1), self._frame_size).bool().to(self.device)
-        audio_frame[:, :-1] = audio_tokens.transpose(0, 1)
-        audio_frame_mask[:, :-1] = True
-
-        frame_tokens.append(audio_frame)
-        frame_masks.append(audio_frame_mask)
-
-        return torch.cat(frame_tokens, dim=0), torch.cat(frame_masks, dim=0)
+        return tokenize_audio(
+            self._audio_tokenizer, audio, self._frame_size, self.device
+        )
 
     def _tokenize_segment(self, segment: Segment) -> Tuple[torch.Tensor, torch.Tensor]:
         """
